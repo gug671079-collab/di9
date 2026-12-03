@@ -409,9 +409,6 @@ function render(now) {
       drawSky(pen, w, h, t * .48, 0, 0);
       const size = Math.min(w * .68, h * .35);
       const y = h * (.29 + .009 * Math.sin(1.4 * t));
-      const planeWidth = Math.min(size * .37, w * .20);
-      const planeX = Math.max(w / 2 - size * .68, planeWidth / 2 + w * .04);
-      drawPlane(pen, planeX, h * .33, planeWidth, t, 0);
       drawCloud(pen, -1, w / 2, y, size, t, 0, 0);
       halo(pen, w / 2, y, size, t);
     } else {
