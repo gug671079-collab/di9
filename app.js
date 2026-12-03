@@ -1,601 +1,464 @@
 "use strict";
-(() => {
-  const quiz = window.CloudQuiz;
-  const main = document.getElementById("main");
-  const pictures = document.getElementById("cloud-art").content;
-  const schoolFaces = document.getElementById("school-faces").content;
-  const labels = ["A", "B", "C"];
-  const schoolArt = document.getElementById("school-art").content;
-  const illustratedSchools = quiz.schools.filter(school =>
-    school.id && Array.from(schoolArt.querySelectorAll('[data-kind="card"]')).some(img => img.dataset.school === school.id));
-  const params = new URLSearchParams(location.search);
-  const liveCounts = document.documentElement.hasAttribute("data-live-counts");
-  const previewSchools = quiz.schools.filter(school => school.poster || illustratedSchools.includes(school));
-  const previewSchool = previewSchools.find(school => school.id === params.get("preview"));
-  const trialEdition = quiz.edition === "trial";
-  const pagesTrial = document.documentElement.hasAttribute("data-pages-trial");
-  const editionKey = liveCounts ? ":event" : trialEdition ? ":trial" : "";
-  const sessionKey = "mdi:sorting-hat:quiz:1" + editionKey + (previewSchool ? ":preview:" + previewSchool.id : "");
-  const reviewKey = quiz.edition ? "mdi:local-review:" + sessionKey : null;
-  const title = "设创分院帽";
-  const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
-  let session = resume();
-  let view;
-  let pendingMatch;
-  let closeOpening = null;
-  const idlePoses = ["face-19","face-37","face-44"];
-  const restTime = 5000;
-  let idleFrames;
-  let idleTimer;
-  let mascot = null;
-  let mainFace;
+const app = document.querySelector("#app");
+const scene = document.querySelector("#scene");
+const pen = scene.getContext("2d");
+const dialog = document.querySelector("#keepsake");
+const motion = matchMedia("(prefers-reduced-motion: reduce)");
+const key = "oncloud9:cloud-hat:14:v1";
+const letters = "ABC";
+const count = CloudQuestions.length;
+const brand = '<span class="brand"><i></i>ON CLOUD 9</span>';
+let session = readRun();
+let screen, type, t = 0, light = 0, reveal = 3, paused;
+let departure, routeIndex = 0;
+let wall;
+let lastFrame = 0, frame, timer, messageTimer;
+let answerAfter = 0;
 
-  function el(tag, cls, text) {
-    const x = document.createElement(tag);
-    if (cls) x.className = cls;
-    if (text !== undefined) x.textContent = text;
-    return x;
+function readRun() {
+  try {
+    const data = JSON.parse(sessionStorage.getItem(key));
+    if (!Array.isArray(data?.answers) || data.answers.length > count ||
+        !data.answers.every(n => Number.isInteger(n) && n >= 0 && n <= 2) ||
+        !Number.isInteger(data.index) || data.index < 0 || data.index > data.answers.length) return null;
+    return data;
+  } catch { return null; }
+}
+
+function persist() {
+  try { sessionStorage.setItem(key, JSON.stringify(session)); }
+  catch { message("浏览器无法保存进度，刷新后需重新答题"); }
+}
+
+function rememberSky() {
+  if (session && (screen === "quiz" || (screen === "flight" && !app.querySelector("#picker")))) {
+    session.sky = {t, light};
+    persist();
   }
-  function btn(text, cls, fn) {
-    const x = el("button", cls, text);
-    x.type = "button";
-    x.addEventListener("click", fn);
-    return x;
+}
+window.addEventListener("pagehide", rememberSky);
+
+function message(text) {
+  const el = document.querySelector("#message");
+  el.textContent = text;
+  clearTimeout(messageTimer);
+  messageTimer = setTimeout(() => el.textContent = "", 3500);
+}
+
+function header(left, right) {
+  return `<header>${left}${right}</header>`;
+}
+
+function navigate(hash, animate = false) {
+  if (location.hash !== hash) history.pushState(null, "", hash);
+  showRoute(animate);
+}
+
+function showRoute(animate = false) {
+  rememberSky();
+  wall?.destroy();
+  wall = null;
+  clearTimeout(timer);
+  if (dialog.open) dialog.close();
+  const preview = /^#flight\/([1-9])$/.exec(location.hash);
+  const run = session && ["#quiz", "#result"].includes(location.hash);
+  const leavingHome = screen === "home";
+  paused = motion.matches;
+  if (run) {
+    const sky = session.sky;
+    t = Number.isFinite(sky?.t) && sky.t >= 0 ? sky.t : t * .48;
+    light = Number.isFinite(sky?.light) && sky.light >= 0 ? sky.light % 36 : 0;
+    if (screen !== "quiz" || paused) routeIndex = session.index;
   }
-  function art(pose, alt = "") {
-    const selector = '[data-pose="' + pose + '"]';
-    const ref = pictures.querySelector(selector) || schoolFaces.querySelector(selector);
-    const x = new Image();
-    x.alt = alt;
-    x.src = location.protocol === "file:" && ref.dataset.fileSrc ? ref.dataset.fileSrc : ref.getAttribute("src");
-    return x;
-  }
-  function stopIdle() {
-    clearTimeout(idleTimer);
-    if (mascot && mascot.getAttribute("src") !== mainFace) mascot.src = mainFace;
-  }
-  function restartIdle() {
-    stopIdle();
-    if (!mascot || closeOpening || document.hidden || motionPreference.matches) return;
-    let step = 0;
-    function advance() {
-      if (!mascot || closeOpening || document.hidden || motionPreference.matches) return stopIdle();
-      const isAlternate = step % 2 === 0;
-      const frame = idleFrames[Math.floor(step / 2)];
-      mascot.src = isAlternate && frame.ready ? frame.image.src : mainFace;
-      step = (step + 1) % (idleFrames.length * 2);
-      idleTimer = setTimeout(advance,isAlternate ? 2000 : restTime);
-    }
-    if (idleFrames) {
-      idleTimer = setTimeout(advance,restTime);
+  if (preview || (run && session.index === count)) {
+    type = preview ? Number(preview[1]) - 1 : matchCloud(session.answers);
+    if (type === null) {
+      message("结果数据加载失败，请刷新重试");
+      home();
     } else {
-      // Let the cover transition finish before decoding the three idle expressions.
-      idleTimer = setTimeout(() => {
-        idleFrames = idlePoses.map(pose => {
-          const frame = {image:art(pose), ready:false};
-          frame.image.decode().then(() => { frame.ready = true; }).catch(() => {});
-          return frame;
-        });
-        idleTimer = setTimeout(advance,restTime / 2);
-      },restTime / 2);
+      reveal = animate && !paused ? 0 : 3;
+      if (preview) { light = 0; t = 0; }
+      flight(!!preview, animate || !!preview);
     }
+  } else if (run) question();
+  else home();
+  app.className = screen;
+  document.title = (screen === "flight" ? types[type][0] + " · " : "") + "分云帽 · On Cloud 9";
+  app.scrollTop = 0;
+  redraw();
+  if (leavingHome && screen === "quiz" && !paused) {
+    const hat = app.querySelector("#hat");
+    const rect = hat.getBoundingClientRect();
+    const dx = app.clientWidth / 2 - rect.left - rect.width / 2;
+    const dy = app.clientHeight * .29 - rect.top - rect.height / 2;
+    const scale = Math.min(app.clientWidth * .68, app.clientHeight * .35) / (rect.width * 128 / 150);
+    hat.animate([{transform:`translate(${dx}px,${dy}px) scale(${scale})`}, {transform:"none"}],
+      {duration:420,easing:"ease-out"});
   }
-  function resume() {
-    try {
-      const saved = sessionStorage.getItem(sessionKey) || (reviewKey && localStorage.getItem(reviewKey));
-      const value = JSON.parse(saved);
-      if (!value || value.revision !== quiz.revision || !Array.isArray(value.answers)) return null;
-      if (value.answers.length > quiz.main.length || !value.answers.every((choice,i) =>
-          Number.isInteger(choice) && choice >= 0 && choice < quiz.main[i].options.length)) return null;
-      if (!["question", "reveal", "result"].includes(value.phase) ||
-          !Number.isInteger(value.index) || value.index < 0 || value.index >= quiz.main.length ||
-          value.index > value.answers.length || (value.phase !== "question" && value.answers.length !== quiz.main.length)) return null;
-      return value;
-    } catch { return null; }
-  }
-  function save() {
-    const value = JSON.stringify(session);
-    try { sessionStorage.setItem(sessionKey,value); } catch { /* Storage may be unavailable. */ }
-    if (reviewKey) {
-      try { localStorage.setItem(reviewKey,value); } catch { /* The current tab can still be used. */ }
-    }
-  }
-  function mount(phase, content, focus = true) {
-    closeOpening?.(false);
-    pendingMatch?.abort();
-    pendingMatch = null;
-    stopIdle();
-    view = phase;
-    document.body.dataset.screen = phase;
-    document.title = phase === "home" ? title : title + " · " + ({question:"答题",reveal:"分院揭晓",result:"我的分院结果",school:"我的学生证"})[phase];
-    main.replaceChildren(content);
-    mascot = main.querySelector("[data-cloud-mascot]");
-    mainFace = mascot?.getAttribute("src");
-    window.CloudBreeze?.setTarget(mascot);
-    restartIdle();
-    window.scrollTo(0,0);
-    if (focus) {
-      const h = main.querySelector("h1");
-      h.tabIndex = -1;
-      h.focus({preventScroll:true});
-    }
-  }
-  function enterPlay() {
-    if (view === "home") {
-      history.replaceState(null,"","#home");
-      history.pushState(null,"","#play");
-    } else {
-      history.replaceState(null,"","#play");
-    }
-  }
-  function start(focus = true) {
-    if (!params.has("preview") && (liveCounts || !trialEdition)) window.QuizCounts?.newRun();
-    enterPlay();
-    session = {revision:quiz.revision, answers:[], index:0, phase:"question"};
-    save();
-    question(focus);
-  }
-  function startFromCover() {
-    if (view !== "home" || closeOpening) return;
-    const opening = window.CloudOpening;
-    if (motionPreference.matches || !opening?.supported) return start();
-    const sheet = main.querySelector(".poster-sheet");
-    const rect = sheet.getBoundingClientRect();
-    const editionNav = document.querySelector(".edition-nav");
-    const navTop = editionNav?.getBoundingClientRect().top;
-    start(false);
-    stopIdle();
-    window.CloudBreeze?.setTarget(null);
-    closeOpening = opening.play({sheet,rect,editionNav,navTop,target:mascot,onClose(focus) {
-      closeOpening = null;
-      if (view === "question") window.CloudBreeze?.setTarget(mascot);
-      if (focus && view === "question") {
-        const heading = main.querySelector("h1");
-        heading.tabIndex = -1;
-        heading.focus({preventScroll:true});
-        restartIdle();
-      }
-    }});
-  }
-  function continueRun(focus = true) {
-    if (!session) return home(focus);
-    if (session.phase === "result") return result(focus);
-    if (session.phase === "reveal") return finish(focus);
-    question(focus);
-  }
-  function home(focus = true) {
-    const section = el("section","landing");
-    const sheet = el("div","poster-sheet");
-    const mark = el("h1","wordmark");
-    mark.append(el("span","sr-only",title),document.getElementById("cover-poster").content.cloneNode(true));
-    const description = el("p","sr-only","同济大学设计创意学院 · 12.22 双年晚会。嗲人专属分院帽！来测测你会被分到哪个学院！");
-    const actions = el("div","home-actions" + (session ? " returning" : ""));
-    if (session && session.phase !== "result") {
-      actions.append(btn("重新开始","quiet",startFromCover),btn("继续分院","resume-play",() => {
-        enterPlay(); continueRun();
-      }));
-    } else {
-      if (session) actions.append(btn("查看上次结果","quiet",() => {
-        history.replaceState(null,"","#result"); result();
-      }));
-      const label = quiz.ready ? "开始分院" : "开始试玩";
-      if (session) actions.append(btn(label,"resume-play",startFromCover));
-      else {
-        const play = btn("","home-play",startFromCover);
-        play.setAttribute("aria-label",label);
-        if (quiz.ready) play.append(el("span","home-label",label + " →"));
-        actions.append(play);
-      }
-    }
-    sheet.append(mark,description,actions);
-    section.append(sheet);
-    mount("home",section,focus);
-    if (!motionPreference.matches && window.CloudOpening?.supported) window.CloudOpening.prepare();
-  }
-  function question(focus = true, lastTap = null) {
-    session.phase = "question";
-    const n = session.index;
-    const q = quiz.main[n];
-    const section = el("section","flow");
-    const hat = art("idle");
-    hat.className = "flow-hat";
-    hat.width = 812;
-    hat.height = 729;
-    hat.dataset.cloudMascot = "";
-    const panel = el("div","question-panel");
-    const progress = el("progress","progress");
-    progress.max = quiz.main.length; progress.value = n+1;
-    progress.setAttribute("aria-label","答题进度");
-    progress.setAttribute("aria-valuetext",`第 ${n+1} 题，共 ${quiz.main.length} 题`);
-    const hasCopy = q.text.trim() && q.options.every(option => option.trim());
-    const heading = el("h1","",hasCopy ? q.text : "题目待填");
-    heading.id="prompt";
-    if (q.stemImage || q.optionImages?.length) {
-      heading.append(" ",el("span","question-image-tip","（图片没加载出来请稍等）"));
-    }
-    const choices = el("div","scale");
-    choices.setAttribute("role","group");
-    choices.setAttribute("aria-labelledby","prompt");
-    function choose(i,event) {
-      if (!section.isConnected) return;
-      // The second tap of a double-tap can land on the newly mounted question.
-      const tap = event.detail > 0 ? {x:event.clientX, y:event.clientY, time:event.timeStamp} : null;
-      if (tap && lastTap && tap.time-lastTap.time < 350 &&
-          Math.hypot(tap.x-lastTap.x,tap.y-lastTap.y) < 16) return;
-      delete session.matchedId;
-      session.answers[n]=i;
-      if (n === quiz.main.length-1) return finish();
-      session.index++;save();question(true,tap);
-    }
-    const header = el("div","question-progress");
-    header.append(progress);
-    if (trialEdition && illustratedSchools.length) {
-      header.append(btn("直达最终页","quiet preview-final",() => {
-        location.hash = "#preview-result/" + (previewSchool || illustratedSchools[0]).id;
-      }));
-    }
-    panel.append(header,heading);
+}
+window.addEventListener("hashchange", () => showRoute());
+
+function start() {
+  session = {index:0, answers:[]};
+  persist();
+  navigate("#quiz");
+}
+
+function home() {
+  screen = "home";
+  const done = session?.index === count;
+  app.innerHTML = header(brand, "<span>设创双年晚会 · 12.22</span>") + `
+    <section class="intro">
+      <h1>分云帽</h1>
+      <p>你会变成哪朵云？</p>
+      <button class="tile gold begin">${session ? (done ? "回到飞行" : "继续答题") : "戴上试试"} <i class="arrow"></i></button>
+      ${session ? '<button class="small-link restart">重新测试</button>' : ''}
+    </section>`;
+  app.querySelector(".begin").onclick = session ? () => navigate(done ? "#result" : "#quiz") : start;
+  if (session) app.querySelector(".restart").onclick = start;
+}
+
+function goBack() {
+  if (!session.index) return navigate("#home");
+  session.index--;
+  persist();
+  navigate("#quiz");
+}
+
+function question() {
+  screen = "quiz";
+  const n = session.index;
+  const q = CloudQuestions[n];
+  const visual = q.stemImage || q.optionImages;
+  const prompt = visual
+    ? q.text.replace(/的时候|工作曲线|玻璃杯|设创|报告厅|十分钟|一个人/g, '<span class="phrase">$&</span>')
+    : q.text;
+  app.innerHTML = header(
+    '<button class="small-link prev">‹ ' + (n ? "上一题" : "首页") + '</button>',
+    '<a href="#home" aria-label="回首页">' + brand + '</a>'
+  ) + `<div class="progress">
+      <canvas id="route" aria-hidden="true"></canvas>
+      <span>${String(n + 1).padStart(2,"0")} / ${count}</span>
+    </div>
+    <section class="test ${visual ? "visual" : ""}">
+    <canvas id="hat" aria-hidden="true" width="150" height="150"></canvas>
+    <article>
+      <h1 tabindex="-1">${prompt}${visual ? '<small class="loading">（图片没加载出来请稍等）</small>' : ''}</h1>
+      <div id="choices"></div>
+      <button class="small-link retry" hidden>图片没加载出来，点此重试</button>
+    </article>
+  </section>`;
+  app.querySelector(".prev").onclick = goBack;
+  const choices = app.querySelector("#choices");
+  const retry = app.querySelector(".retry");
+  const loading = app.querySelector(".loading");
+  const failed = new Set();
+  function updateLoading() {
+    loading.hidden = [...choices.querySelectorAll("img")].every(img => img.complete);
     if (q.stemImage) {
-      choices.classList.add("seat-choices");
-      const map = el("div","seat-map");
-      const image = new Image(1536,1024);
-      image.src = q.stemImage;
-      image.alt = "暗房报告厅座位图。讲台在上方，灰色座位已有人，三个蓝色座位可选。";
-      map.append(image);
-      // Seat centers in the approved 1536 × 1024 illustration.
-      [[659,310],[910,687],[1318,461]].forEach(([x,y],i) => {
-        const seat = btn("","seat-target",event => choose(i,event));
-        seat.setAttribute("aria-label",labels[i]);
-        seat.style.left = (x/1536*100)+"%";
-        seat.style.top = (y/1024*100)+"%";
-        map.append(seat);
-      });
-      panel.append(map);
+      const ready = choices.querySelector("img").naturalWidth > 0;
+      for (const seat of choices.querySelectorAll(".seat")) seat.hidden = !ready;
     }
-    if (q.optionImages) {
-      choices.classList.add("image-options");
-      if (q.optionLayout === "charts") choices.classList.add("chart-options");
+  }
+  function picture(path, alt) {
+    const img = new Image();
+    img.alt = alt;
+    img.onload = () => {
+      img.classList.add("loaded");
+      updateLoading();
+    };
+    img.onerror = () => {
+      failed.add(img);
+      retry.hidden = false;
+      updateLoading();
+    };
+    img.src = path;
+    return img;
+  }
+  retry.onclick = () => {
+    loading.hidden = false;
+    for (const img of failed) img.src = img.src.split("?")[0] + "?retry=" + Date.now();
+    failed.clear();
+    retry.hidden = true;
+  };
+
+  function choose(i) {
+    if (performance.now() < answerAfter) return;
+    answerAfter = performance.now() + 280;
+    session.answers[n] = i;
+    session.index++;
+    rememberSky();
+    if (session.index === count) {
+      const rect = app.querySelector("#hat").getBoundingClientRect();
+      const canvas = app.querySelector("#route");
+      const track = canvas.getBoundingClientRect();
+      const pose = routePose(track.width, track.height, routeIndex / (count-1), t);
+      departure = {
+        x: (rect.left + rect.width / 2) / app.clientWidth,
+        y: Math.max(.12, (rect.top + rect.height / 2) / app.clientHeight),
+        size: rect.width * 128 / 150 / app.clientHeight,
+        planeX: (track.left + pose.x) / app.clientWidth,
+        planeY: (track.top + pose.y) / app.clientHeight,
+        planeWidth: pose.width / app.clientWidth
+      };
+      navigate("#result", true);
     }
-    q.options.forEach((option,i) => {
-      const choice = btn("","answer",event => choose(i,event));
-      choice.setAttribute("aria-pressed",String(session.answers[n]===i));
-      if (q.optionImages) {
-        const image = new Image();
-        image.src = q.optionImages[i];
-        image.alt = labels[i]+"："+option;
-        choice.append(image);
-      } else if (q.stemImage) {
-        choice.textContent = labels[i];
-      } else {
-        choice.append(el("b","letter",labels[i]),el("span","",hasCopy ? option : "选项 "+labels[i]));
-      }
-      choices.append(choice);
+    else {
+      question();
+      app.scrollTop = 0;
+      redraw();
+    }
+  }
+  if (q.stemImage) {
+    choices.className = "seats";
+    const map = document.createElement("div");
+    map.className = "map";
+    map.append(picture(q.stemImage, "A 前排靠中央过道，B 后排人群中间，C 右侧靠插排"));
+    map.insertAdjacentHTML("beforeend", '<span class="legend" aria-hidden="true"><span>有人</span><span>可选</span></span>');
+    [[659,310], [910,687], [1318,461]].forEach(([x,y], i) => {
+      const seat = document.createElement("button");
+      seat.className = "seat";
+      seat.hidden = true;
+      seat.style.left = x / 1536 * 100 + "%";
+      seat.style.top = y / 1024 * 100 + "%";
+      seat.setAttribute("aria-label", "座位 " + letters[i]);
+      seat.textContent = letters[i];
+      seat.onclick = () => choose(i);
+      map.append(seat);
     });
-    const actions = el("div","panel-actions");
-    actions.append(btn(n===0 ? "返回首页" : "上一题","quiet",() => {
-      if (n===0) return home();
-      session.index--;save();question();
-    }));
-    panel.append(choices,actions);
-    section.append(hat,panel);
-    mount("question",section,focus);
+    choices.append(map);
   }
-  function finish(focus = true) {
-    session.phase="result";
-    history.replaceState(null,"","#result");
-    save();result(focus);
-  }
-  motionPreference.addEventListener("change",() => {
-    if (motionPreference.matches) closeOpening?.();
-    restartIdle();
-  });
-  for (const event of ["pointerdown","pointermove","keydown","wheel","scroll"]) {
-    document.addEventListener(event,restartIdle,{passive:true,capture:true});
-  }
-  document.addEventListener("visibilitychange",restartIdle);
-  window.addEventListener("pagehide",stopIdle);
-  window.addEventListener("pageshow",restartIdle);
-  function rehearsal() {
-    return !quiz.ready || location.protocol === "file:" || document.documentElement.hasAttribute("data-portable");
-  }
-  function selectedSchool() {
-    if (previewSchool) return previewSchool;
-    if (pagesTrial && quiz.trialOutcomes && session?.phase === "result" && session.answers.length === quiz.main.length) {
-      const index = session.answers.reduce((offset, choice, i) => offset * quiz.main[i].options.length + choice, 0);
-      return quiz.schools[parseInt(quiz.trialOutcomes[index], 36)];
-    }
-    if (rehearsal() && (session?.phase === "result" || location.hash === "#result" || location.hash === "#card"))
-      return illustratedSchools[0];
-    if (session?.phase !== "result") return null;
-    return quiz.schools.find(school => school.id === session.matchedId);
-  }
-  function schoolTitleParts(name) {
-    const suffix = name.match(/（[^（）]+）$/u);
-    return suffix ? [name.slice(0,suffix.index),suffix[0]] : [name,""];
-  }
-  function admission(name, text) {
-    const section = el("section","admission");
-    const intro = el("div","admission-main");
-    const [mainName,qualifier] = schoolTitleParts(name);
-    const heading = el("h1","admission-name",mainName);
-    if (qualifier) heading.append(el("span","admission-qualifier",qualifier));
-    intro.append(heading);
-    if (text) intro.append(el("p","admission-copy",text));
-    const tools = el("div","admission-tools");
-    section.append(intro,tools);
-    return {section,tools};
-  }
-  async function result(focus = true) {
-    const school = selectedSchool();
-    if (school) return schoolResult(school,focus);
-    if (session?.phase !== "result") return home(focus);
-    if (rehearsal()) return schoolResult({title:"试玩完成"},focus);
-
-    const loading = admission("正在分院","");
-    mount("result",loading.section,focus);
-    const controller = new AbortController();
-    pendingMatch = controller;
-    const timeout = setTimeout(() => controller.abort(),10000);
-    try {
-      const base = document.documentElement.dataset.resultsApi || location.href;
-      const endpoint = new URL("/api/match",base);
-      if (trialEdition) endpoint.searchParams.set("edition","trial");
-      const response = await fetch(endpoint,{
-        method:"POST",headers:{"Content-Type":"application/json"},credentials:"omit",
-        body:JSON.stringify({answers:session.answers,bankRevision:quiz.revision}),signal:controller.signal
-      });
-      if (!response.ok) throw new Error(response.status === 409 ? "revision" : "unavailable");
-      const data = await response.json();
-      const matched = quiz.schools.find(entry => entry.id === data.id);
-      if (!matched) throw new Error("unavailable");
-      if (!loading.section.isConnected) return;
-      session.matchedId = matched.id;
-      save();
-      schoolResult(matched,focus);
-    } catch (error) {
-      if (!loading.section.isConnected) return;
-      const changed = error.message === "revision";
-      const status = admission("分院结果待揭晓",changed ? "题库已更新，请刷新后重新答题。" : "暂时没有收到分院结果，你的答案已保留。");
-      status.tools.append(changed ? btn("刷新页面","action",() => location.reload()) : btn("再试一次","action",() => result()));
-      mount("result",status.section,focus);
-    } finally { clearTimeout(timeout); }
-  }
-  function schoolImage(school,kind) {
-    const original=schoolArt.querySelector('[data-school="'+school.id+'"][data-kind="'+kind+'"]');
-    const image=new Image();
-    image.alt=original.alt;
-    image.src=original.getAttribute("src");
-    return image;
-  }
-
-  function schoolResult(school,focus,trialPreview = false) {
-    const sample = trialPreview || params.has("preview") || rehearsal();
-    const {section,tools} = admission(school.title);
-    section.classList.add("student-id-result");
-    section.querySelector("h1").classList.add("sr-only");
-    const image = el("img","student-id student-id-art");
-    image.alt = school.title + "学生证";
-    if (school.verdict?.text) image.alt += "。" + school.verdict.text;
-    image.hidden = true;
-    section.querySelector(".admission-main").append(image);
-    const actions = el("div","panel-actions");
-    const status = el("p","hint");
-    status.setAttribute("role","status");
-    const download = el("a","action","保存我的学生证");
-    download.download = school.title + "-学生证.png";
-    async function loadStudentID() {
-      actions.replaceChildren();
-      status.textContent = "正在生成学生证…";
-      try {
-        const url = await drawCard(school);
-        image.src = url;
-        image.hidden = false;
-        download.href = url;
-        actions.append(download);
-        status.textContent = "";
-      } catch {
-        status.textContent = "学生证暂时未能生成。";
-        actions.append(btn("重新生成学生证","action",loadStudentID));
-      }
-    }
-    tools.append(actions,status);
-    if (sample) {
-      tools.append(el("p","school-mode","学院效果预览 · 本次不计入院友人数"));
-    } else if (trialEdition && !liveCounts) {
-      tools.append(el("p","school-mode",pagesTrial ? "公开试玩 · 本次不计入校友人数" : "本地试填 · 本次不计入校友人数"));
+  if (q.optionImages) choices.className = q.optionLayout === "charts" ? "charts" : "cups";
+  q.options.forEach((option, i) => {
+    const button = document.createElement("button");
+    button.className = "tile option";
+    button.setAttribute("aria-pressed", session.answers[n] === i);
+    if (q.optionImages) {
+      const img = picture(q.optionImages[i], letters[i] + "：" + option);
+      if (q.optionLayout === "charts") {
+        const chart = document.createElement("span");
+        chart.className = "chart";
+        chart.innerHTML = `<span aria-hidden="true" class="axes">
+          <span class="series"><strong>${letters[i]}</strong> 项目进度</span>
+          <span class="tick high">100%</span><span class="tick middle">50%</span><span class="tick low">0%</span>
+          <span class="time">时间</span><strong class="deadline">DDL</strong>
+        </span>`;
+        chart.prepend(img);
+        button.append(chart);
+      } else button.append(img);
     } else {
-      const peers = el("div","alumni");
-      tools.append(peers);
-      window.QuizCounts?.attach(peers,school,session.answers);
+      if (!q.stemImage) button.innerHTML = '<b>' + letters[i] + '</b>';
+      button.append(option);
     }
-    const nav = el("div","school-links");
-    if (session?.phase === "result") {
-      nav.append(btn("修改答案","quiet",() => {
-        history.replaceState(null,"","#play");
-        session.index=quiz.main.length-1;session.phase="question";save();question();
-      }));
-    }
-    if (previewSchool || !session || session.phase === "question") {
-      nav.append(btn(session?.phase === "question" ? "继续答题" : "从第一题试玩","quiet",() => {
-        if (session?.phase === "question") { enterPlay(); continueRun(); }
-        else start();
-      }));
-    } else nav.append(btn("再测一次","quiet",start));
-    tools.append(nav);
-    mount("school",section,focus);
-    loadStudentID();
-  }
-
-  async function studentCardPNG(image) {
-    await image.decode();
-    const canvas=document.createElement("canvas");
-    canvas.width=image.naturalWidth;
-    canvas.height=image.naturalHeight;
-    const ctx=canvas.getContext("2d");
-    ctx.drawImage(image,0,0);
-    // Both original illustrations have a printed verdict label and rules left of the QR.
-    // Restore the paper in that rectangle using its clean adjacent strip.
-    ctx.drawImage(image,730,1148,20,205,82,1148,643,205);
-    return canvas.toDataURL("image/png");
-  }
-
-  function cardTextLines(ctx, text, maxWidth) {
-    const lines = [];
-    let line = "";
-    // Prefer a break between clauses. Keep closing punctuation with its character.
-    const clauses = text.match(/[^，。！？；：、]+[，。！？；：、]*|./gu) || [];
-    for (const clause of clauses) {
-      const parts = ctx.measureText(clause).width <= maxWidth ? [clause] : clause.match(/.[，。！？；：、]*/gu);
-      for (const part of parts) {
-        if (line && ctx.measureText(line + part).width > maxWidth) {
-          lines.push(line);
-          line = "";
-        }
-        line += part;
-      }
-    }
-    if (line) lines.push(line);
-    return lines;
-  }
-
-  async function drawCard(item) {
-    if (!item.poster && illustratedSchools.some(school => school.id === item.id)) {
-      return studentCardPNG(schoolImage(item, "card"));
-    }
-
-    const face = art(item.face ? "face-" + item.face : "idle");
-    const picture = item.poster ? new Image() : face;
-    if (item.poster) picture.src = item.poster;
-    await Promise.all([picture.decode(), face.decode()]);
-
-    const canvas = document.createElement("canvas");
-    canvas.width = 1080;
-    canvas.height = 1440;
-    const ctx = canvas.getContext("2d");
-    const ink = "#123480";
-    const paper = "#fffbee";
-    const lime = "#e6f426";
-    const sans = '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif';
-    const [schoolName, qualifier] = schoolTitleParts(item.title || "试玩完成");
-
-    ctx.fillStyle = "#143fbe";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.beginPath();
-    ctx.moveTo(32, 32);
-    ctx.lineTo(1012, 32);
-    ctx.lineTo(1048, 68);
-    ctx.lineTo(1048, 1372);
-    ctx.lineTo(1012, 1408);
-    ctx.lineTo(32, 1408);
-    ctx.closePath();
-    ctx.fillStyle = paper;
-    ctx.fill();
-
-    ctx.save();
-    ctx.clip();
-    ctx.fillStyle = lime;
-    ctx.fillRect(32, 32, 1016, 166);
-    ctx.fillStyle = ink;
-    ctx.fillRect(32, 195, 1016, 3);
-    ctx.font = "italic 900 92px Arial, sans-serif";
-    ctx.fillText("D&I", 60, 126);
-    ctx.font = "bold 27px " + sans;
-    ctx.fillText("第九届设创双年晚会", 65, 170);
-    ctx.textAlign = "right";
-    ctx.font = "900 74px " + sans;
-    ctx.fillText("学生证", 1015, 122);
-    ctx.font = "bold 30px Arial, sans-serif";
-    ctx.fillText("STUDENT ID", 1015, 169);
-    ctx.restore();
-
-    ctx.fillStyle = ink;
-    ctx.font = "bold 26px " + sans;
-    ctx.fillText("所属学院", 60, 248);
-    ctx.save();
-    ctx.translate(56, qualifier ? 337 : 365);
-    ctx.transform(1, 0, -0.10, 1, 0, 0);
-    ctx.font = "900 105px " + sans;
-    ctx.fillText(schoolName, 0, 0, 945);
-    ctx.restore();
-    if (qualifier) {
-      ctx.font = "bold 33px " + sans;
-      ctx.fillText(qualifier, 60, 385);
-    }
-
-    const scale = Math.min(960 / picture.naturalWidth, 700 / picture.naturalHeight);
-    const width = picture.naturalWidth * scale;
-    const height = picture.naturalHeight * scale;
-    ctx.drawImage(picture, 540 - width / 2, 758 - height / 2, width, height);
-
-    ctx.fillStyle = ink;
-    ctx.fillRect(60, 1144, 960, 3);
-    // The academy seal uses its assigned cloud expression.
-    ctx.beginPath();
-    ctx.arc(104, 1268, 44, 0, 2 * Math.PI);
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(104, 1268, 37, 0, 2 * Math.PI);
-    ctx.fillStyle = ink;
-    ctx.fill();
-    const faceScale = Math.min(66 / face.naturalWidth, 60 / face.naturalHeight);
-    const faceWidth = face.naturalWidth * faceScale;
-    const faceHeight = face.naturalHeight * faceScale;
-    ctx.drawImage(face, 104 - faceWidth / 2, 1268 - faceHeight / 2, faceWidth, faceHeight);
-    ctx.fillStyle = ink;
-    if (item.verdict?.text) {
-      const left = 168, width = 656, lineHeight = 49;
-      ctx.font = "700 37px " + sans;
-      const text = item.verdict.text;
-      const lines = ctx.measureText(text).width <= width * 1.08 ? [text] : cardTextLines(ctx, text, width);
-      const firstBaseline = 1281 - (lines.length - 1) * lineHeight / 2;
-      lines.forEach((line, index) => ctx.fillText(line, left, firstBaseline + index * lineHeight, width));
-    }
-    window.QuizQR.draw(ctx, "home", 860, 1198, 148);
-    ctx.textAlign = "center";
-    ctx.font = "bold 21px " + sans;
-    ctx.fillText("扫码参与分院", 934, 1378);
-    return canvas.toDataURL("image/png");
-  }
-  function route(focus=true) {
-    const hash=location.hash;
-    if (trialEdition && hash.startsWith("#preview-")) {
-      const [page,id] = hash.split("/");
-      const school = previewSchools.find(entry => entry.id === id);
-      if (school && (page === "#preview-result" || page === "#preview-card")) return schoolResult(school,focus,true);
-      return home(focus);
-    }
-    if (hash==="#home") return home(focus);
-    if (hash==="#result" && rehearsal()) return result(focus);
-    if (hash==="#card") {
-      const school = selectedSchool();
-      if (school) return schoolResult(school,focus);
-    }
-    if (previewSchool) {
-      if (hash==="#play") {
-        if (!session || session.phase==="result") return start();
-        return continueRun(focus);
-      }
-      return result(focus);
-    }
-    continueRun(focus);
-  }
-  document.querySelector(".monogram").addEventListener("click",event => {
-    event.preventDefault();
-    history.replaceState(null,"","#home");
-    home();
+    button.onclick = () => choose(i);
+    choices.append(button);
   });
-  window.addEventListener("hashchange",()=>route());
-  if (quiz.edition && !pagesTrial) {
-    const nav = el("nav","edition-nav");
-    nav.setAttribute("aria-label","本地题库版本");
-    const other = new URL(location.pathname,location.origin);
-    other.searchParams.set("edition",trialEdition ? "original" : "trial");
-    const link = el("a","",trialEdition ? "切回原稿" : "打开试填版");
-    link.href = other.href;
-    nav.append(el("span","",trialEdition ? "本地试填版" : "本地原稿"),link);
-    document.querySelector(".shell").after(nav);
+  app.querySelector("h1").focus({preventScroll:true});
+}
+
+function flight(preview, fresh = false) {
+  screen = "flight";
+  app.innerHTML = header(`<a href="#home" class="small-link">‹ 首页</a>
+    <div class="sky-controls" hidden>
+      <button id="pause"></button><button id="change">换天色</button>
+    </div>`,
+    preview ? `<label>预览 <select id="picker" aria-label="选择云种">
+      ${types.map(([name], i) => `<option value="${i+1}">${name}</option>`).join("")}
+    </select></label>` : '<button class="small-link edit">修改答案</button>') + `
+    <section class="flight-ui" hidden>
+      <div id="clock" role="timer">
+        <div class="caption">距双年晚会开场</div>
+        <canvas id="digits" aria-hidden="true"></canvas>
+        <div class="units" aria-hidden="true">${units.map(u => `<span>${u}</span>`).join("")}</div>
+      </div>
+      <div class="wall-band">
+        <button id="me" aria-label="你是${types[type][0]}，查看短评" aria-expanded="false" aria-controls="note">
+          <canvas aria-hidden="true" width="112" height="98"></canvas>
+          <span>${types[type][0]}</span>
+        </button>
+        <p id="note" role="status">${types[type][1]}</p>
+        <canvas id="wall-strip" aria-label="匿名云贴纸墙"></canvas>
+      </div>
+      <nav>
+        <button class="tile" id="browse">看贴纸墙</button>
+        <button class="tile gold" id="post">贴上我的云</button>
+        <button class="tile" id="save">保存这一刻</button>
+      </nav>
+    </section>
+    <button class="skip">轻点跳过</button>`;
+  if (preview) {
+    const picker = app.querySelector("#picker");
+    picker.value = type + 1;
+    picker.onchange = () => {
+      type = Number(picker.value) - 1;
+      history.replaceState(null, "", "#flight/" + picker.value);
+      clearTimeout(timer);
+      wall.destroy();
+      flight(true, true);
+      document.title = types[type][0] + " · 分云帽 · On Cloud 9";
+      redraw();
+    };
+  } else app.querySelector(".edit").onclick = goBack;
+  app.querySelector(".skip").onclick = () => { finishReveal(); redraw(); };
+  app.querySelector("#pause").onclick = () => {
+    paused = !paused;
+    setPauseLabel();
+    redraw();
+  };
+  app.querySelector("#change").onclick = () => {
+    light = ((Math.floor(light / 12) + 1) % 3) * 12;
+    redraw();
+  };
+  app.querySelector("#me").onclick = showNote;
+  app.querySelector("#save").onclick = savePicture;
+  wall = createSharedWall(app, type, preview);
+  setPauseLabel();
+  tick();
+  if (reveal >= 3) finishReveal(fresh);
+}
+
+function setPauseLabel() {
+  app.querySelector("#pause").textContent = paused ? "继续" : "暂停";
+}
+
+function finishReveal(fresh = true) {
+  reveal = 3;
+  app.querySelector(".skip").hidden = true;
+  app.querySelector(".flight-ui").hidden = false;
+  app.querySelector(".sky-controls").hidden = false;
+  wall.show();
+  if (fresh) showNote();
+}
+
+function showNote() {
+  const me = app.querySelector("#me");
+  const reading = me.getAttribute("aria-expanded") !== "true";
+  me.setAttribute("aria-expanded", reading);
+}
+
+function tick() {
+  const clock = app.querySelector("#clock");
+  const now = Date.now();
+  const parts = countdown(now);
+  if (!parts) {
+    clock.removeAttribute("aria-label");
+    clock.textContent = "双年晚会已开场";
+    return;
   }
-  route(false);
-})();
+  const centers = drawDigits(clock.querySelector("canvas"), parts);
+  clock.querySelectorAll("span").forEach((span, i) => span.style.left = centers[i] * 100 + "%");
+  clock.setAttribute("aria-label", "距双年晚会开场" + parts.map((p,i) => p + units[i]).join(""));
+  timer = setTimeout(tick, 1002 - now % 1000);
+}
+
+async function savePicture(event) {
+  const button = event.currentTarget;
+  const sample = [type, t, light, Date.now(), wall.snapshot()];
+  button.disabled = true;
+  button.textContent = "正在生成";
+  try {
+    if (plane.complete && !plane.naturalWidth) plane.src = "assets/plane.png?retry=" + Date.now();
+    await Promise.all([plane.decode(), document.fonts.ready]);
+    const poster = paintPoster(...sample);
+    const blob = await new Promise(resolve => poster.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("No PNG");
+    if (!button.isConnected) return;
+    const url = URL.createObjectURL(blob);
+    const link = dialog.querySelector("a");
+    link.href = url;
+    link.download = "分云帽-" + types[sample[0]][0] + ".png";
+    dialog.querySelector("img").src = url;
+    dialog.addEventListener("close", () => URL.revokeObjectURL(url), {once:true});
+    dialog.showModal();
+  } catch { message("图片生成失败，请再试一次"); }
+  finally {
+    button.disabled = false;
+    button.textContent = "保存这一刻";
+  }
+}
+dialog.querySelector("#close").onclick = () => dialog.close();
+dialog.addEventListener("close", redraw);
+
+function render(now) {
+  const delta = lastFrame ? (now - lastFrame) / 1000 : 0;
+  if (lastFrame && delta < 1/32) {
+    frame = requestAnimationFrame(render);
+    return;
+  }
+  lastFrame = now;
+  const active = !paused && !document.hidden && !dialog.open;
+  if (active) {
+    t += delta;
+    if (screen !== "home") light = (light + delta) % 36;
+  }
+  const w = scene.width, h = scene.height;
+  if (screen === "flight") {
+    if (active && reveal < 3) {
+      reveal += delta;
+      if (reveal >= 3) finishReveal();
+    }
+    drawFlight(pen, w, h, type, t, light, reveal, departure);
+    if (reveal >= 3) {
+      const cloud = app.querySelector("#me canvas").getContext("2d");
+      cloud.clearRect(0, 0, 112, 98);
+      drawCloud(cloud, type, 56, 49, 90, t, ...lightAt(light));
+      halo(cloud, 56, 49, 90, t);
+    }
+  } else {
+    if (screen === "home") {
+      drawSky(pen, w, h, t * .48, 0, 0);
+      const size = Math.min(w * .68, h * .35);
+      const y = h * (.29 + .009 * Math.sin(1.4 * t));
+      const planeWidth = Math.min(size * .37, w * .20);
+      const planeX = Math.max(w / 2 - size * .68, planeWidth / 2 + w * .04);
+      drawPlane(pen, planeX, h * .33, planeWidth, t, 0);
+      drawCloud(pen, -1, w / 2, y, size, t, 0, 0);
+      halo(pen, w / 2, y, size, t);
+    } else {
+      const [dusk, night] = lightAt(light);
+      drawSky(pen, w, h, t, dusk, night);
+      const distance = session.index - routeIndex;
+      if (paused || Math.abs(distance) < .005) routeIndex = session.index;
+      else if (active) routeIndex += distance * (1 - Math.exp(-8 * delta));
+      drawRoute(app.querySelector("#route"), routeIndex / (count - 1), t, night);
+      const ctx = app.querySelector("#hat").getContext("2d");
+      ctx.clearRect(0, 0, 150, 150);
+      drawCloud(ctx, -1, 75, 75 + 3 * Math.sin(1.4*t), 128, t, dusk, night);
+      halo(ctx, 75, 75, 128, t);
+    }
+  }
+  if (active) frame = requestAnimationFrame(render);
+}
+
+function redraw() {
+  cancelAnimationFrame(frame);
+  lastFrame = 0;
+  const aspect = scene.clientWidth / Math.max(1, scene.clientHeight);
+  const height = Math.round(Math.min(480, 1080 / aspect));
+  const width = Math.round(height * aspect);
+  if (scene.width !== width || scene.height !== height) {
+    scene.width = width;
+    scene.height = height;
+  }
+  render(performance.now());
+}
+
+window.addEventListener("resize", redraw);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) rememberSky();
+  if (!document.hidden && screen === "flight") {
+    clearTimeout(timer);
+    tick();
+  }
+  redraw();
+});
+motion.addEventListener("change", () => {
+  paused = motion.matches;
+  if (screen === "flight") {
+    if (paused && reveal < 3) finishReveal();
+    setPauseLabel();
+  }
+  redraw();
+});
+plane.onload = redraw;
+showRoute();

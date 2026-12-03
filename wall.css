@@ -1,0 +1,189 @@
+.flight header { padding-inline: max(4vw,env(safe-area-inset-left)); }
+.sky-controls { display: flex; gap: clamp(14px,2vw,24px); font-size: 16px; }
+.sky-controls button { min-height: 44px; }
+.wall-band {
+  position: absolute;
+  top: 59%; left: 50%; transform: translateX(-50%);
+  width: min(100%,135vh); height: 29%;
+  display: flex; align-items: center;
+}
+.wall-band:has(#me[aria-expanded=true]) { flex-direction: column; justify-content: center; }
+#wall-strip {
+  flex: 1; min-width: 0; height: 100%;
+  mask-image: linear-gradient(to right, transparent, black 3%, black 97%, transparent);
+}
+#wall-strip, #board { cursor: grab; touch-action: none; }
+#wall-strip:active, #board:active { cursor: grabbing; }
+.flight nav { bottom: max(2.2vh,env(safe-area-inset-bottom)); }
+.flight nav .tile { padding-inline: clamp(8px,2vw,18px); }
+.flight + #message:not(:empty) {
+  top: 36%; bottom: auto; transform: translate(-50%,-50%);
+  padding: 5px 12px; color: var(--yellow);
+}
+
+#wall-panel {
+  --gutter: clamp(10px,3vw,52px);
+  --bar: #1b2c69;
+  --control: #304586;
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%; height: 100%; height: 100dvh;
+  max-width: none; max-height: none;
+  padding: 0;
+  background: var(--bar);
+  text-shadow: none;
+  font-size: 18px;
+}
+#wall-panel[open] {
+  display: grid;
+  grid-template-rows: auto minmax(80px,1fr) auto;
+  grid-template-columns: 100%;
+}
+.wall-head, .wall-dock {
+  display: grid;
+  align-items: center;
+  gap: 12px clamp(10px,2.3vw,36px);
+  padding-inline: max(var(--gutter),env(safe-area-inset-left)) max(var(--gutter),env(safe-area-inset-right));
+}
+.wall-head {
+  grid-template-columns: 1fr auto auto 1fr;
+  grid-template-areas: "title view search leave";
+  padding-block: max(10px,env(safe-area-inset-top)) 10px;
+}
+#wall-title { grid-area: title; margin: 0; font-size: 23px; font-weight: normal; }
+#leave-wall { grid-area: leave; justify-self: end; }
+.view-tools, .wall-info, .wall-actions, #search-wall, #tools, #tools > div {
+  display: flex; align-items: center;
+}
+.view-tools { grid-area: view; justify-self: start; gap: 2px; }
+.view-tools button, #search-wall button {
+  background: var(--control);
+  box-shadow: inset 0 2px #586db2, inset 0 -3px #101f50;
+  height: 42px; min-width: 56px;
+}
+.view-tools #zoom-in, .view-tools #zoom-out {
+  color: var(--yellow);
+  min-width: 44px;
+  font: bold 22px monospace;
+}
+#search-wall { grid-area: search; justify-self: end; }
+#number {
+  border: none; border-radius: 0;
+  box-shadow: inset 0 2px #101f50, inset 0 -2px #4b61a9;
+  background: #101d4b; color: white;
+  width: 98px; min-width: 0; height: 42px;
+  text-align: center; font: inherit;
+}
+#number::placeholder { color: #bdccf2; }
+#wall-space { background: #162356; border-block: 2px solid #7189ce; }
+#board { width: 100%; height: 100%; outline-offset: -3px; }
+.wall-dock {
+  grid-template-columns: minmax(0,1fr) auto;
+  grid-template-areas: "info actions";
+  min-height: 90px;
+  padding-block: 10px max(10px,env(safe-area-inset-bottom));
+}
+.placing .wall-dock {
+  grid-template-columns: minmax(0,1fr) auto auto;
+  grid-template-areas: "info tools actions";
+}
+.wall-info { grid-area: info; text-align: left; gap: 12px; min-width: 0; }
+.wall-info > div { min-width: 0; }
+.wall-info p { margin: 0; text-wrap: pretty; }
+#details p span:not(:empty) { display: inline-block; max-width: 100%; }
+#locate canvas { width: 64px; }
+#locate:disabled { cursor: default; }
+#details strong { display: block; margin-bottom: 3px; color: var(--yellow); font-weight: normal; font-size: 20px; }
+#close-detail { align-self: flex-start; width: 32px; font: 24px sans-serif; flex-shrink: 0; }
+#guide { color: #e4edff; }
+#wall-status { color: var(--yellow); }
+#retry-wall { text-decoration: underline; text-underline-offset: 3px; }
+#wall-status.invalid, #remove { color: #ffb9ba; }
+#tools { grid-area: tools; justify-content: center; gap: 12px; }
+#tools > div { background: #101d4b; }
+#tools button { width: 44px; height: 44px; color: var(--yellow); font: 24px sans-serif; }
+#tools output { min-width: 44px; }
+#tools #restore { font: inherit; color: inherit; }
+.wall-actions { grid-area: actions; justify-content: flex-end; gap: 10px; }
+.wall-actions .tile { margin: 0; white-space: nowrap; }
+#wall-panel button:disabled:not(#locate), #tools[inert] { opacity: .55; cursor: default; }
+#remove { padding-inline: 4px; }
+@media (hover:hover) {
+  .view-tools button:hover, #search-wall button:hover, #tools button:hover { background-color: #405ba9; }
+}
+@media (max-width:800px) {
+  #wall-panel { font-size: 16px; }
+  .wall-head { gap: 6px; }
+  #wall-title { font-size: 20px; }
+  #number { width: 72px; }
+  .view-tools button, #search-wall button { min-width: 46px; }
+  .wall-dock { gap: 8px; min-height: 74px; }
+  .placing .wall-dock {
+    grid-template-columns: 1fr auto;
+    grid-template-areas: "info actions" "tools tools";
+  }
+  .wall-info { gap: 8px; }
+  #locate canvas { width: 50px; }
+  #details strong { font-size: 17px; }
+  .wall-actions .tile { font-size: 16px; padding-inline: 10px; }
+}
+@media (max-width:610px) {
+  .wall-head {
+    padding-top: env(safe-area-inset-top); gap: 0;
+    grid-template-columns: 1fr auto;
+    grid-template-areas: "title leave" "view search";
+  }
+  .wall-dock:has(#find:not([hidden])),
+  .wall-dock:has(#close-detail:not([hidden])) {
+    grid-template-areas: "info info" "actions actions";
+  }
+  .wall-actions { justify-content: center; }
+  #close-detail { margin-left: auto; }
+  #guide, #wall-status { font-size: 15px; }
+}
+@media (max-width:360px) {
+  #number { width: 62px; }
+  .view-tools #zoom-in, .view-tools #zoom-out { min-width: 39px; }
+  #tools button { width: 38px; }
+  #tools { gap: 6px; }
+  #guide, #wall-status { font-size: 14px; }
+  #details strong { font-size: 15px; }
+  #locate canvas { width: 40px; }
+  .wall-actions .tile { font-size: 15px; padding-inline: 8px; }
+}
+@media (max-width:520px) {
+  .flight header { padding-top: env(safe-area-inset-top); min-height: 48px; }
+  .sky-controls, .flight .small-link { font-size: 15px; }
+  .flight nav { gap: 5px; }
+  .flight nav .tile { font-size: clamp(14px,4.2vw,17px); padding-inline: 7px; }
+  #note { font-size: clamp(13px,1.88vh,17px); }
+}
+@media (max-height:640px) {
+  .wall-band { height: 28%; }
+  #me[aria-expanded=true] { width: min(50vw,20vh); }
+}
+@media (max-height:560px) and (orientation:landscape) {
+  .flight nav { bottom: 6vh; }
+  .wall-band { top: 61%; height: 38%; width: 60%; }
+  .flight + #message:not(:empty) { left: 18%; top: 44%; }
+  .sky-controls { margin-right: auto; margin-left: 4vw; }
+  #wall-panel { --gutter: 8px; font-size: 15px; }
+  .wall-head {
+    grid-template-columns: 1fr auto auto 1fr;
+    grid-template-areas: "title view search leave";
+    padding-block: 4px; gap: 6px;
+  }
+  #wall-title, #leave-wall { font-size: 16px; white-space: nowrap; }
+  #number { font-size: 16px; width: 64px; }
+  .wall-dock { min-height: 60px; gap: 5px; padding-block: 5px max(6px,env(safe-area-inset-bottom)); }
+  .placing .wall-dock {
+    grid-template-columns: 1fr auto auto;
+    grid-template-areas: "info tools actions";
+  }
+  #locate canvas { width: 40px; }
+  #tools { gap: 4px; }
+  #tools button { width: 32px; }
+  #tools output { min-width: 35px; }
+  #guide { font-size: 14px; }
+}
